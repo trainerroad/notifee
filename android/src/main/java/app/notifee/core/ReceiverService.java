@@ -25,6 +25,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -38,14 +39,11 @@ import app.notifee.core.model.NotificationAndroidModel;
 import app.notifee.core.model.NotificationAndroidPressActionModel;
 import app.notifee.core.model.NotificationModel;
 import app.notifee.core.utility.IntentUtils;
-import java.util.concurrent.atomic.AtomicInteger;
 
 public class ReceiverService extends Service {
   private static final String TAG = "ReceiverService";
   public static final String REMOTE_INPUT_RECEIVER_KEY =
       "app.notifee.core.ReceiverService.REMOTE_INPUT_RECEIVER_KEY";
-
-  private static final AtomicInteger uniqueIds = new AtomicInteger(0);
 
   static final String DELETE_INTENT = "app.notifee.core.ReceiverService.DELETE_INTENT";
   static final String PRESS_INTENT = "app.notifee.core.ReceiverService.PRESS_INTENT";
@@ -55,14 +53,16 @@ public class ReceiverService extends Service {
    * Creates a PendingIntent, which when sent triggers this class.
    *
    * @param action An Action - matches up with the JS EventType Enum.
+   * @param identity See {@link PendingIntentIdentity}
    * @param extraKeys Array of strings
    * @param extraBundles One or more bundles
    */
   public static PendingIntent createIntent(
-      String action, String[] extraKeys, Bundle... extraBundles) {
+      String action, Uri identity, String[] extraKeys, Bundle... extraBundles) {
     Context context = ContextHolder.getApplicationContext();
     Intent intent = new Intent(context, ReceiverService.class);
     intent.setAction(action);
+    intent.setData(identity);
 
     for (int i = 0; i < extraKeys.length; i++) {
       String key = extraKeys[i];
@@ -75,9 +75,11 @@ public class ReceiverService extends Service {
       }
     }
 
-    int uniqueInt = uniqueIds.getAndIncrement();
     return PendingIntent.getService(
-        context, uniqueInt, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+        context,
+        PendingIntentIdentity.REQUEST_CODE,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
   }
 
   @Nullable

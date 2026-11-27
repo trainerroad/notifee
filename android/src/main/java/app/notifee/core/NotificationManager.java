@@ -106,32 +106,6 @@ class NotificationManager {
           // must always keep at top
           builder.setExtras(notificationModel.getData());
 
-          builder.setDeleteIntent(
-              ReceiverService.createIntent(
-                  ReceiverService.DELETE_INTENT,
-                  new String[] {"notification"},
-                  notificationModel.toBundle()));
-          int targetSdkVersion =
-              ContextHolder.getApplicationContext().getApplicationInfo().targetSdkVersion;
-          if (targetSdkVersion >= Build.VERSION_CODES.S
-              && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setContentIntent(
-                NotificationPendingIntent.createIntent(
-                    notificationModel.getHashCode(),
-                    androidModel.getPressAction(),
-                    TYPE_PRESS,
-                    new String[] {"notification", "pressAction"},
-                    notificationModel.toBundle(),
-                    androidModel.getPressAction()));
-          } else {
-            builder.setContentIntent(
-                ReceiverService.createIntent(
-                    ReceiverService.PRESS_INTENT,
-                    new String[] {"notification", "pressAction"},
-                    notificationModel.toBundle(),
-                    androidModel.getPressAction()));
-          }
-
           if (notificationModel.getTitle() != null) {
             builder.setContentTitle(TextUtils.fromHtml(notificationModel.getTitle()));
           }
@@ -344,6 +318,55 @@ class NotificationManager {
                     });
 
     /*
+     * A task continuation that sets the delete and press intents.
+     *
+     * Creating a PendingIntent for a notification that is already displayed updates the one the
+     * displayed notification holds. So this comes last and the actions' intents just before it,
+     * after everything that is slow or can fail: until then the notification on screen still
+     * delivers its own payload.
+     */
+    AsyncFunction<NotificationCompat.Builder, NotificationCompat.Builder>
+        pendingIntentsContinuation =
+            taskResult ->
+                LISTENING_CACHED_THREAD_POOL.submit(
+                    () -> {
+                      NotificationCompat.Builder builder = taskResult;
+
+                      builder.setDeleteIntent(
+                          ReceiverService.createIntent(
+                              ReceiverService.DELETE_INTENT,
+                              PendingIntentIdentity.forNotification(notificationModel),
+                              new String[] {"notification"},
+                              notificationModel.toBundle()));
+                      int targetSdkVersion =
+                          ContextHolder.getApplicationContext()
+                              .getApplicationInfo()
+                              .targetSdkVersion;
+                      if (targetSdkVersion >= Build.VERSION_CODES.S
+                          && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        builder.setContentIntent(
+                            NotificationPendingIntent.createIntent(
+                                notificationModel.getHashCode(),
+                                PendingIntentIdentity.forNotification(notificationModel),
+                                androidModel.getPressAction(),
+                                TYPE_PRESS,
+                                new String[] {"notification", "pressAction"},
+                                notificationModel.toBundle(),
+                                androidModel.getPressAction()));
+                      } else {
+                        builder.setContentIntent(
+                            ReceiverService.createIntent(
+                                ReceiverService.PRESS_INTENT,
+                                PendingIntentIdentity.forNotification(notificationModel),
+                                new String[] {"notification", "pressAction"},
+                                notificationModel.toBundle(),
+                                androidModel.getPressAction()));
+                      }
+
+                      return builder;
+                    });
+
+    /*
      * A task continuation that builds all actions, if any. Additionally fetches
      * icon bitmaps through Fresco.
      */
@@ -359,29 +382,10 @@ class NotificationManager {
                     return builder;
                   }
 
+                  // Every icon is fetched before any PendingIntent is created, see
+                  // pendingIntentsContinuation.
+                  ArrayList<Bitmap> iconBitmaps = new ArrayList<>(actionBundles.size());
                   for (NotificationAndroidActionModel actionBundle : actionBundles) {
-                    PendingIntent pendingIntent = null;
-                    int targetSdkVersion =
-                        ContextHolder.getApplicationContext().getApplicationInfo().targetSdkVersion;
-                    if (targetSdkVersion >= Build.VERSION_CODES.S
-                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                      pendingIntent =
-                          NotificationPendingIntent.createIntent(
-                              notificationModel.getHashCode(),
-                              actionBundle.getPressAction().toBundle(),
-                              TYPE_ACTION_PRESS,
-                              new String[] {"notification", "pressAction"},
-                              notificationModel.toBundle(),
-                              actionBundle.getPressAction().toBundle());
-                    } else {
-                      pendingIntent =
-                          ReceiverService.createIntent(
-                              ACTION_PRESS_INTENT,
-                              new String[] {"notification", "pressAction"},
-                              notificationModel.toBundle(),
-                              actionBundle.getPressAction().toBundle());
-                    }
-
                     String icon = actionBundle.getIcon();
                     Bitmap iconBitmap = null;
 
@@ -403,6 +407,39 @@ class NotificationManager {
                       }
                     }
 
+                    iconBitmaps.add(iconBitmap);
+                  }
+
+                  for (int i = 0; i < actionBundles.size(); i++) {
+                    NotificationAndroidActionModel actionBundle = actionBundles.get(i);
+                    Uri identity =
+                        PendingIntentIdentity.forAction(
+                            notificationModel, i, actionBundle.getPressAction());
+                    PendingIntent pendingIntent = null;
+                    int targetSdkVersion =
+                        ContextHolder.getApplicationContext().getApplicationInfo().targetSdkVersion;
+                    if (targetSdkVersion >= Build.VERSION_CODES.S
+                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                      pendingIntent =
+                          NotificationPendingIntent.createIntent(
+                              notificationModel.getHashCode(),
+                              identity,
+                              actionBundle.getPressAction().toBundle(),
+                              TYPE_ACTION_PRESS,
+                              new String[] {"notification", "pressAction"},
+                              notificationModel.toBundle(),
+                              actionBundle.getPressAction().toBundle());
+                    } else {
+                      pendingIntent =
+                          ReceiverService.createIntent(
+                              ACTION_PRESS_INTENT,
+                              identity,
+                              new String[] {"notification", "pressAction"},
+                              notificationModel.toBundle(),
+                              actionBundle.getPressAction().toBundle());
+                    }
+
+                    Bitmap iconBitmap = iconBitmaps.get(i);
                     IconCompat iconCompat = null;
                     if (iconBitmap != null) {
                       iconCompat = IconCompat.createWithAdaptiveBitmap(iconBitmap);
@@ -454,12 +491,14 @@ class NotificationManager {
     return new ExtendedListenableFuture<>(LISTENING_CACHED_THREAD_POOL.submit(builderCallable))
         // get a large image bitmap if largeIcon is set
         .continueWith(largeIconContinuation, LISTENING_CACHED_THREAD_POOL)
-        // build notification actions, tasks based to allow image fetching
-        .continueWith(actionsContinuation, LISTENING_CACHED_THREAD_POOL)
         // build notification style, tasks based to allow image fetching
         .continueWith(styleContinuation, LISTENING_CACHED_THREAD_POOL)
         // set full screen action, if fullScreenAction is set
-        .continueWith(fullScreenActionContinuation, LISTENING_CACHED_THREAD_POOL);
+        .continueWith(fullScreenActionContinuation, LISTENING_CACHED_THREAD_POOL)
+        // build notification actions, tasks based to allow image fetching
+        .continueWith(actionsContinuation, LISTENING_CACHED_THREAD_POOL)
+        // set the delete and press intents, last: see pendingIntentsContinuation
+        .continueWith(pendingIntentsContinuation, LISTENING_CACHED_THREAD_POOL);
   }
 
   static ListenableFuture<Void> cancelAllNotifications(@NonNull int notificationType) {
