@@ -1,6 +1,6 @@
 {
   "name": "@trainerroad/notifee",
-  "version": "9.1.8",
+  "version": "9.1.9",
   "author": "Invertase <oss@invertase.io> (http://invertase.io)",
   "description": "Notifee - a feature rich notifications library for React Native.",
   "main": "dist/index.js",

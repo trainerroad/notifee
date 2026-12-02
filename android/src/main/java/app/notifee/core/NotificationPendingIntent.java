@@ -20,11 +20,11 @@ package app.notifee.core;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import app.notifee.core.event.MainComponentEvent;
 import app.notifee.core.model.NotificationAndroidPressActionModel;
 import app.notifee.core.utility.IntentUtils;
-import java.util.UUID;
 
 public class NotificationPendingIntent {
   public static final String EVENT_TYPE_INTENT_KEY = "notifee_event_type";
@@ -35,12 +35,14 @@ public class NotificationPendingIntent {
    * Creates a PendingIntent, which when sent triggers this class.
    *
    * @param notificationId int
+   * @param identity See {@link PendingIntentIdentity}
    * @param pressActionModelBundle NotificationAndroidPressActionModel.
    * @param extraKeys Array of strings
    * @param extraBundles One or more bundles
    */
   static PendingIntent createIntent(
       int notificationId,
+      Uri identity,
       Bundle pressActionModelBundle,
       int eventType,
       String[] extraKeys,
@@ -64,8 +66,17 @@ public class NotificationPendingIntent {
     setIntentExtras(launchActivityIntent, eventType, notificationId, extraKeys, extraBundles);
     setIntentExtras(receiverIntent, eventType, notificationId, extraKeys, extraBundles);
 
+    // The record is matched by its last intent alone, and FLAG_UPDATE_CURRENT refreshes only that
+    // intent's extras: what the handler reads the event type from, and nothing of the flags set
+    // below. So both are part of the identity.
+    receiverIntent.setData(
+        identity
+            .buildUpon()
+            .appendQueryParameter("event", String.valueOf(eventType))
+            .appendQueryParameter("launch", launchActivityIntent != null ? "1" : "0")
+            .build());
+
     // Create pending intent with activities
-    int uniqueInt = UUID.randomUUID().hashCode();
     Intent[] intents;
 
     if (launchActivityIntent != null) {
@@ -86,7 +97,7 @@ public class NotificationPendingIntent {
 
     return PendingIntent.getActivities(
         context,
-        uniqueInt,
+        PendingIntentIdentity.REQUEST_CODE,
         intents,
         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
   }
