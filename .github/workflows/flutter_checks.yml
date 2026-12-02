@@ -1,18 +1,16 @@
 name: Flutter Checks
 
 on:
+  workflow_dispatch:
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "packages/react-native/**"
-      - "**.md"
+    paths:
+      - "packages/flutter/**"
   push:
     branches:
       - main
-    paths-ignore:
-      - "docs/**"
-      - "packages/react-native/**"
-      - "**.md"
+      - sync-fork-1
+    paths:
+      - "packages/flutter/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
